@@ -101,10 +101,20 @@ log_file = scratch.parent.parent / "logs" / "scratch-prune.log"
 spawn_prune(scratch)
 wait_until(lambda: log_file.exists() and f"removed {str(doomed)!r} (" in
            log_file.read_text(encoding="utf-8-sig"), timeout=60, what="the idle entry removal")
-wait_until(lambda: all(child.status() == psutil.STATUS_ZOMBIE for child in psutil.Process().children()),
+
+def child_states():
+    states = []
+    for child in psutil.Process().children():
+        try:
+            states.append(child.status())
+        except psutil.NoSuchProcess:  # collected between the listing and this read
+            pass
+    return states
+
+wait_until(lambda: all(state == psutil.STATUS_ZOMBIE for state in child_states()),
            timeout=60, what="the prune child exiting")
-zombies = [child.pid for child in psutil.Process().children() if child.status() == psutil.STATUS_ZOMBIE]
-assert not zombies, f"completed prune left zombie children: {zombies}"
+# A finished child is a zombie for an instant before it is collected: bounded, never forever.
+wait_until(lambda: not child_states(), timeout=15, what="the completed prune child being collected, it is still a zombie")
 """
     result = subprocess.run(
         [sys.executable, "-c", launcher, str(scratch), str(doomed)],
