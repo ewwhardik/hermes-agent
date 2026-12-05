@@ -37,11 +37,13 @@ def spawn_prune(scratch: Path) -> None:
     if sys.pycache_prefix:  # a sealed payload must never get __pycache__ writes
         argv += ["-X", f"pycache_prefix={sys.pycache_prefix}"]
     argv += ["-c", _CHILD, os.fspath(scratch), _encode_lineage(rules.lineage_with_start_times()), *sys.path]
-    from hermes_cli._subprocess_compat import popen_detached
+    from hermes_cli._subprocess_compat import popen_detached, reap_in_background
 
     try:
-        popen_detached(argv, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
+        # The pass stays this process's own child and a thread waits for it. Orphaning it with a
+        # second fork leaves the collecting to an init, and Hermes can be PID 1 with none above it.
+        reap_in_background(popen_detached(argv, close_fds=True, stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     except (OSError, RuntimeError) as exc:
         logger.debug("scratch prune: could not start the detached pass for %s: %s", scratch, exc)
 
